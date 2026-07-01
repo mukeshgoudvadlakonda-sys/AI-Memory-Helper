@@ -1,0 +1,90 @@
+import os
+from datetime import datetime
+from openai import OpenAI
+
+from memory.store import MemoryStore
+from memory.extractor import should_memorize, extract_facts, summarize_memories
+from memory.conversation import ConversationHistory
+
+
+BASE_SYSTEM_PROMPT = """You are a helpful, thoughtful AI assistant with persistent memory.
+You remember facts about the user across conversations and use them to give more personalized,
+relevant responses. When you learn something important about the user, acknowledge it naturally.
+Be concise and direct. Do not hallucinate memories — only rely on what is provided to you."""
+
+
+class AIMemoryAssistant:
+    def __init__(
+        self,
+        api_key: str,
+        session_id: str,
+        model: str = "gpt-4o-mini",
+        memory_dir: str = ".memory",
+        auto_memorize: bool = True,
+    ):
+        self.client = OpenAI(api_key=api_key)
+        self.model = model
+        self.auto_memorize = auto_memorize
+        self.memory = MemoryStore(persist_dir=memory_dir)
+        self.history = ConversationHistory(session_id=session_id, history_dir=f"{memory_dir}/sessions")
+
+    def _build_system_prompt(self, user_message: str) -> str:
+        relevant = self.memory.search(user_message, n_results=5)
+        memory_block = summarize_memories(relevant)
+        if memory_block:
+            return f"{BASE_SYSTEM_PROMPT}\n\n{memory_block}"
+        return BASE_SYSTEM_PROMPT
+
+    def _maybe_memorize(self, user_message: str):
+        if not self.auto_memorize:
+            return []
+        facts = extract_facts(user_message)
+        stored = []
+        for fact in facts:
+            mem_id = self.memory.add(fact, metadata={"source": "user", "session": self.history.session_id})
+            stored.append(fact)
+        return stored
+
+    def chat(self, user_message: str) -> tuple[str, list[str]]:
+        """
+        Send a message to the assistant.
+        Returns (assistant_reply, newly_stored_memories).
+        """
+        stored_memories = self._maybe_memorize(user_message)
+        system_prompt = self._build_system_prompt(user_message)
+        self.history.add("user", user_message)
+
+        messages = [{"role": "system", "content": system_prompt}]
+        messages.extend(self.history.get_messages())
+
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=messages,
+            temperature=0.7,
+            max_tokens=1024,
+        )
+        reply = response.choices[0].message.content or ""
+        self.history.add("assistant", reply)
+        return reply, stored_memories
+
+    def remember(self, fact: str) -> str:
+        """Manually store a fact in memory."""
+        mem_id = self.memory.add(fact, metadata={"source": "manual", "session": self.history.session_id})
+        return mem_id
+
+    def recall(self, query: str, n: int = 5) -> list[dict]:
+        """Search memories matching a query."""
+        return self.memory.search(query, n_results=n)
+
+    def recent_memories(self, n: int = 10) -> list[dict]:
+        """Get the most recently stored memories."""
+        return self.memory.get_recent(n=n)
+
+    def memory_count(self) -> int:
+        return self.memory.count()
+
+    def clear_history(self):
+        self.history.clear()
+
+    def clear_memories(self):
+        self.memory.clear()
