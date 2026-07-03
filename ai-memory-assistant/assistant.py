@@ -88,3 +88,43 @@ class AIMemoryAssistant:
 
     def clear_memories(self):
         self.memory.clear()
+
+    def summarize(self) -> str | None:
+        """
+        Generate an AI-powered structured user profile from all stored memories.
+        Returns the profile string, or None if there are no memories.
+        """
+        all_memories = self.memory.get_recent(n=200)
+        if not all_memories:
+            return None
+
+        memory_lines = "\n".join(
+            f"- {m['text']} (saved: {m['metadata'].get('timestamp', '')[:10]})"
+            for m in all_memories
+        )
+
+        prompt = f"""You are an expert at analyzing personal notes and memories to build insightful user profiles.
+
+Below are all the facts and memories stored about this user:
+
+{memory_lines}
+
+Generate a structured user profile with EXACTLY these 7 sections. Use the exact section headers below (with their emoji). Under each header write 2-5 concise bullet points. If a section has no relevant data, write "  • Not enough data yet."
+
+🎯 Goals
+💡 Interests
+🧠 Skills
+📌 Important Facts
+🕒 Recent Memories
+📈 Personality Insights
+✅ Suggested Next Actions
+
+Be specific, insightful, and concise. Do not invent facts not present in the memories."""
+
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.4,
+            max_tokens=1200,
+        )
+        return response.choices[0].message.content or ""
