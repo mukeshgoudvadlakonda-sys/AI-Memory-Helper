@@ -60,6 +60,7 @@ class AIMemoryAssistant:
             session_id=session_id,
             history_dir=f"{memory_dir}/sessions",
         )
+        self.memory.clean_malformed()
 
     # ── Internal helpers ───────────────────────────────────────────────────────
 
@@ -111,11 +112,12 @@ class AIMemoryAssistant:
         facts = extract_facts(user_message)
         stored = []
         for fact in facts:
-            self.memory.add(
-                fact,
-                metadata={"source": "user", "session": self.history.session_id},
-            )
-            stored.append(fact)
+            if not self.memory.is_duplicate(fact):
+                self.memory.add(
+                    fact,
+                    metadata={"source": "user", "session": self.history.session_id},
+                )
+                stored.append(fact)
         return stored
 
     # ── Stats & status ─────────────────────────────────────────────────────────
@@ -190,19 +192,20 @@ class AIMemoryAssistant:
 
     def quick_store(self, text: str) -> list[str]:
         """
-        Extract and store facts from plain text. Returns list of stored facts.
-        Pure local operation — no API call, never fails due to connectivity.
+        Extract and store facts from plain text. Returns list of newly stored facts.
+        Silently skips duplicates. Pure local operation — never fails on connectivity.
         """
         facts = extract_facts(text)
         if not facts:
             facts = [text.strip()]
         stored = []
         for fact in facts:
-            self.memory.add(
-                fact,
-                metadata={"source": "auto", "session": self.history.session_id},
-            )
-            stored.append(fact)
+            if not self.memory.is_duplicate(fact):
+                self.memory.add(
+                    fact,
+                    metadata={"source": "auto", "session": self.history.session_id},
+                )
+                stored.append(fact)
         return stored
 
     def recall_answer(self, query: str) -> tuple[str, list[dict], bool]:
@@ -252,12 +255,17 @@ class AIMemoryAssistant:
                 lines.append(f"  • {m['text']}")
             return "\n".join(lines), memories, False
 
-    def remember(self, fact: str) -> str:
-        """Manually store a fact. Returns the memory ID."""
-        return self.memory.add(
+    def remember(self, fact: str) -> tuple[str, bool]:
+        """
+        Manually store a fact.
+        Returns (memory_id, is_new) — is_new is False when the fact was already stored.
+        """
+        is_dup = self.memory.is_duplicate(fact)
+        mem_id = self.memory.add(
             fact,
             metadata={"source": "manual", "session": self.history.session_id},
         )
+        return mem_id, not is_dup
 
     def recall(self, query: str, n: int = 5) -> list[dict]:
         """Keyword search over stored memories."""

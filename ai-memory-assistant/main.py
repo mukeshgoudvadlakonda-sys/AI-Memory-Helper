@@ -492,10 +492,15 @@ def chat(session, model, no_auto_memory, memory_dir):
         if cmd.startswith("/remember "):
             fact = user_input[len("/remember "):].strip()
             if fact:
-                assistant.remember(fact)
-                console.print(
-                    f"\n  [{C_MEMTAG}]🧠  Stored:[/]  [italic]{fact}[/]\n"
-                )
+                _, is_new = assistant.remember(fact)
+                if is_new:
+                    console.print(
+                        f"\n  [{C_MEMTAG}]🧠  Stored:[/]  [italic]{fact}[/]\n"
+                    )
+                else:
+                    console.print(
+                        f"\n  [{C_DIM}]📌  Already saved — this memory exists.[/]\n"
+                    )
             continue
 
         # ── Intent detection & routing ────────────────────────────────────────
@@ -682,8 +687,11 @@ def remember(fact, memory_dir):
     from assistant import AIMemoryAssistant
     api_key   = get_api_key()
     assistant = AIMemoryAssistant(api_key=api_key, session_id="cli", memory_dir=memory_dir)
-    assistant.remember(fact)
-    console.print(f"\n  [{C_MEMTAG}]🧠  Stored:[/]  [italic]{fact}[/]\n")
+    _, is_new = assistant.remember(fact)
+    if is_new:
+        console.print(f"\n  [{C_MEMTAG}]🧠  Stored:[/]  [italic]{fact}[/]\n")
+    else:
+        console.print(f"\n  [{C_DIM}]📌  Already saved — this memory exists.[/]\n")
 
 
 if __name__ == "__main__":
