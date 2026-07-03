@@ -433,8 +433,100 @@ def chat(session, model, no_auto_memory, memory_dir):
                 )
             continue
 
-        # ── AI response ───────────────────────────────────────────────────────
+        # ── Intent detection & routing ────────────────────────────────────────
+        from memory.intent import classify_intent
+        intent = classify_intent(user_input)
         console.print()
+
+        # STORE — user is sharing a personal fact
+        if intent == "store":
+            with console.status(
+                f"  [{C_MEMTAG}]Saving to memory…[/]",
+                spinner="dots",
+                spinner_style=C_MEMTAG,
+            ):
+                try:
+                    stored_facts = assistant.quick_store(user_input)
+                except Exception as e:
+                    console.print(
+                        Panel(f"[{C_ERROR}]{e}[/]",
+                              title=f"[bold {C_ERROR}]  ✖  Error  [/]",
+                              border_style=C_ERROR, padding=(0, 2))
+                    )
+                    continue
+
+            facts_word = "fact" if len(stored_facts) == 1 else "facts"
+            console.print(
+                Panel(
+                    "\n".join(f"  • {f}" for f in stored_facts),
+                    title=f"[bold {C_MEMTAG}]  🧠  Memory Saved  ·  {len(stored_facts)} {facts_word}  [/]",
+                    border_style=C_MEMTAG,
+                    padding=(0, 2),
+                )
+            )
+            console.print(f"  [{C_SUCCESS}]✅  Got it — I'll remember that.[/]\n")
+            continue
+
+        # RECALL — user is asking about stored information
+        if intent == "recall":
+            with console.status(
+                f"  [{C_BOT}]Searching memory…[/]",
+                spinner="dots",
+                spinner_style=C_BOT,
+            ):
+                try:
+                    answer, memories_used = assistant.recall_answer(user_input)
+                except Exception as e:
+                    console.print(
+                        Panel(f"[{C_ERROR}]{e}[/]",
+                              title=f"[bold {C_ERROR}]  ✖  Error  [/]",
+                              border_style=C_ERROR, padding=(0, 2))
+                    )
+                    continue
+
+            if not answer:
+                console.print(
+                    Panel(
+                        f"[{C_DIM}]I don't have any memories related to that yet.\n"
+                        f"Try [bold {C_WARN}]/remember <fact>[/bold {C_WARN}] to store something first.[/]",
+                        title=f"[bold {C_BOT}]  🔎  Searching Memory  [/]",
+                        border_style=C_DIM,
+                        padding=(0, 2),
+                    )
+                )
+                console.print()
+                continue
+
+            console.print(
+                f"  [{C_BOT}]🔎  Searching Memory  ·  {len(memories_used)} result{'s' if len(memories_used) != 1 else ''} found[/]"
+            )
+            console.print(
+                Panel(
+                    Markdown(answer),
+                    title=f"[bold {C_BOT}]  💬  AI Response  [/]",
+                    border_style=C_BOT,
+                    padding=(0, 2),
+                )
+            )
+            console.print()
+            continue
+
+        # UNCLEAR — ask for clarification
+        if intent == "unclear":
+            console.print(
+                Panel(
+                    f"[{C_DIM}]I wasn't sure whether you'd like me to remember that or you're asking a question.\n\n"
+                    f"  • To save it, say: [bold {C_WARN}]/remember {user_input}[/]\n"
+                    f"  • To ask about it, rephrase as a question (e.g. \"What is my ...?\")",
+                    title=f"[bold {C_WARN}]  🤔  Just to Clarify  [/]",
+                    border_style=C_WARN,
+                    padding=(0, 2),
+                )
+            )
+            console.print()
+            continue
+
+        # CHAT — general conversation; inject relevant memories into context
         with console.status(
             f"  [{C_DIM}]Thinking…[/]",
             spinner="dots",
@@ -455,7 +547,7 @@ def chat(session, model, no_auto_memory, memory_dir):
         console.print(
             Panel(
                 Markdown(reply),
-                title=f"[bold {C_BOT}]  🤖  Assistant  [/]",
+                title=f"[bold {C_BOT}]  💬  AI Response  [/]",
                 border_style=C_BOT,
                 padding=(0, 2),
             )

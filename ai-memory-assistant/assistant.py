@@ -5,6 +5,7 @@ from openai import OpenAI
 from memory.store import MemoryStore
 from memory.extractor import should_memorize, extract_facts, summarize_memories
 from memory.conversation import ConversationHistory
+from memory.intent import classify_intent
 
 
 BASE_SYSTEM_PROMPT = """You are a helpful, thoughtful AI assistant with persistent memory.
@@ -66,6 +67,55 @@ class AIMemoryAssistant:
         reply = response.choices[0].message.content or ""
         self.history.add("assistant", reply)
         return reply, stored_memories
+
+    def quick_store(self, text: str) -> list[str]:
+        """
+        Extract and store facts from text. Returns list of stored facts.
+        Used for natural-language store intent (no AI reply needed).
+        """
+        facts = extract_facts(text)
+        if not facts:
+            # store the whole sentence if extractor found nothing specific
+            facts = [text.strip()]
+        stored = []
+        for fact in facts:
+            self.memory.add(fact, metadata={"source": "auto", "session": self.history.session_id})
+            stored.append(fact)
+        return stored
+
+    def recall_answer(self, query: str) -> tuple[str, list[dict]]:
+        """
+        Search memories and answer a recall question in natural language.
+        Returns (answer_text, memories_used).
+        """
+        memories = self.memory.search(query, n_results=8)
+        if not memories:
+            return "", []
+
+        memory_block = summarize_memories(memories)
+        prompt = (
+            f'The user asked: "{query}"\n\n'
+            f"{memory_block}\n\n"
+            "Answer the user's question naturally and concisely using only the information "
+            "from their stored memories. If the memories only partially answer the question, "
+            "say so honestly. Do not invent facts."
+        )
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a helpful assistant answering questions about the user "
+                        "based solely on their stored memories."
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.4,
+            max_tokens=512,
+        )
+        return response.choices[0].message.content or "", memories
 
     def remember(self, fact: str) -> str:
         """Manually store a fact in memory."""
