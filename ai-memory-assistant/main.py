@@ -5,9 +5,7 @@ AI Memory Assistant — a conversational AI that remembers you across sessions.
 
 import os
 import sys
-import uuid
 from datetime import datetime
-from pathlib import Path
 
 import click
 from dotenv import load_dotenv
@@ -16,20 +14,228 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.table import Table
-from rich import print as rprint
+from rich.text import Text
+from rich.columns import Columns
+from rich.rule import Rule
+from rich import box
 
 load_dotenv()
 
-console = Console()
+console = Console(highlight=False)
+
+# ── Palette ───────────────────────────────────────────────────────────────────
+C_PRIMARY   = "bright_cyan"
+C_ACCENT    = "bright_magenta"
+C_SUCCESS   = "bright_green"
+C_WARN      = "yellow"
+C_ERROR     = "bright_red"
+C_DIM       = "grey62"
+C_USER      = "bright_green"
+C_BOT       = "bright_cyan"
+C_BORDER    = "cyan"
+C_MEMTAG    = "magenta"
 
 
+# ── Banner ────────────────────────────────────────────────────────────────────
+LOGO = """\
+ █████╗ ██╗    ███╗   ███╗███████╗███╗   ███╗
+██╔══██╗██║    ████╗ ████║██╔════╝████╗ ████║
+███████║██║    ██╔████╔██║█████╗  ██╔████╔██║
+██╔══██║██║    ██║╚██╔╝██║██╔══╝  ██║╚██╔╝██║
+██║  ██║██║    ██║ ╚═╝ ██║███████╗██║ ╚═╝ ██║
+╚═╝  ╚═╝╚═╝    ╚═╝     ╚═╝╚══════╝╚═╝     ╚═╝"""
+
+TAGLINE = "Your AI companion that never forgets."
+
+
+def _print_banner(session_id: str, model: str, memory_count: int):
+    console.print()
+
+    # Logo block
+    logo_text = Text(LOGO, style=f"bold {C_PRIMARY}")
+    console.print(logo_text, justify="center")
+
+    tagline_text = Text(f"  {TAGLINE}", style=f"italic {C_DIM}")
+    console.print(tagline_text, justify="center")
+    console.print()
+
+    # Status grid
+    status_lines = [
+        ("🧠", "AI Memory Assistant", C_PRIMARY,  "bold"),
+        ("🤖", f"Model   {model}",    C_ACCENT,   ""),
+        ("⚡", "Status  Online",       C_SUCCESS,  ""),
+        ("📂", f"Memories  {memory_count}", C_WARN, ""),
+        ("🆔", f"Session  {session_id}", C_DIM,    "italic"),
+    ]
+
+    rows = []
+    for icon, label, color, extra_style in status_lines:
+        t = Text()
+        t.append(f" {icon}  ", style="")
+        t.append(label, style=f"{color} {extra_style}".strip())
+        rows.append(t)
+
+    grid = Table.grid(padding=(0, 2))
+    grid.add_column()
+    grid.add_column()
+    mid = len(rows) // 2 + len(rows) % 2
+    left_col  = "\n".join(str(r) for r in rows[:mid])
+    right_col = "\n".join(str(r) for r in rows[mid:])
+
+    status_panel = Panel(
+        "\n".join(
+            f" {icon}  [{color} {extra}]{label}[/]"
+            for icon, label, color, extra in status_lines
+        ),
+        border_style=C_BORDER,
+        padding=(0, 2),
+    )
+    console.print(status_panel)
+
+    # Commands hint
+    cmds = ["/help", "/memories", "/recall", "/remember", "/clear-history", "/clear-memory", "/quit"]
+    cmd_text = Text()
+    cmd_text.append("  Commands: ", style=C_DIM)
+    for i, c in enumerate(cmds):
+        cmd_text.append(c, style=C_WARN)
+        if i < len(cmds) - 1:
+            cmd_text.append("  ·  ", style=C_DIM)
+    console.print(cmd_text)
+    console.print(Rule(style=C_DIM))
+    console.print()
+
+
+# ── Help table ────────────────────────────────────────────────────────────────
+def _print_help():
+    table = Table(
+        box=box.SIMPLE_HEAD,
+        show_header=True,
+        header_style=f"bold {C_PRIMARY}",
+        border_style=C_DIM,
+        padding=(0, 2),
+        expand=False,
+    )
+    table.add_column("Command", style=C_WARN, no_wrap=True)
+    table.add_column("Description", style="white")
+
+    commands = [
+        ("/help",             "Show this help screen"),
+        ("/memories",         "List your most recent memories"),
+        ("/recall <query>",   "Search memories by keyword"),
+        ("/remember <fact>",  "Manually store a fact"),
+        ("/clear-history",    "Wipe this session's conversation"),
+        ("/clear-memory",     "Delete ALL stored memories (irreversible)"),
+        ("/quit  or  /q",     "Exit the assistant"),
+    ]
+    for cmd, desc in commands:
+        table.add_row(cmd, desc)
+
+    console.print()
+    console.print(
+        Panel(table, title=f"[bold {C_PRIMARY}]  📖  Available Commands  [/]",
+              border_style=C_BORDER, padding=(0, 1))
+    )
+    console.print()
+
+
+# ── Memory display ────────────────────────────────────────────────────────────
+def _show_memories(assistant, title_override: str = None):
+    memories = assistant.recent_memories(n=15)
+    total    = assistant.memory_count()
+
+    if not memories:
+        console.print(
+            Panel(
+                f"[{C_DIM}]No memories stored yet.\nStart chatting and facts will be saved automatically.[/]",
+                border_style=C_DIM,
+                title=f"[{C_DIM}]  📂  Memory Bank  [/]",
+                padding=(0, 2),
+            )
+        )
+        return
+
+    table = Table(
+        box=box.SIMPLE_HEAD,
+        show_header=True,
+        header_style=f"bold {C_PRIMARY}",
+        border_style=C_DIM,
+        padding=(0, 1),
+        show_lines=False,
+        expand=True,
+    )
+    table.add_column("#",       style=C_DIM,  width=3,  justify="right")
+    table.add_column("Memory",  style="white", ratio=4)
+    table.add_column("Saved",   style=C_DIM,  width=12, justify="right")
+
+    for i, m in enumerate(memories, 1):
+        ts  = m.get("metadata", {}).get("timestamp", "")[:10]
+        src = m.get("metadata", {}).get("source", "")
+        tag = f" [{C_MEMTAG}]auto[/]" if src == "user" else ""
+        table.add_row(str(i), m["text"] + tag, ts)
+
+    heading = title_override or f"  🧠  Memory Bank  ·  {total} stored  "
+    console.print()
+    console.print(
+        Panel(table,
+              title=f"[bold {C_PRIMARY}]{heading}[/]",
+              border_style=C_BORDER,
+              padding=(0, 1))
+    )
+    console.print()
+
+
+def _recall(assistant, query: str):
+    results = assistant.recall(query, n=5)
+
+    if not results:
+        console.print(
+            Panel(
+                f"[{C_DIM}]No memories matched [bold]\"{query}\"[/bold].\nTry different keywords.[/]",
+                border_style=C_DIM,
+                title=f"[{C_DIM}]  🔍  Recall  [/]",
+                padding=(0, 2),
+            )
+        )
+        return
+
+    table = Table(
+        box=box.SIMPLE_HEAD,
+        show_header=True,
+        header_style=f"bold {C_PRIMARY}",
+        border_style=C_DIM,
+        padding=(0, 1),
+        expand=True,
+    )
+    table.add_column("#",      style=C_DIM,  width=3, justify="right")
+    table.add_column("Memory", style="white", ratio=4)
+    table.add_column("Saved",  style=C_DIM,  width=12, justify="right")
+
+    for i, m in enumerate(results, 1):
+        ts = m.get("metadata", {}).get("timestamp", "")[:10]
+        table.add_row(str(i), m["text"], ts)
+
+    console.print()
+    console.print(
+        Panel(table,
+              title=f'[bold {C_PRIMARY}]  🔍  Recall: "{query}"  [/]',
+              border_style=C_BORDER,
+              padding=(0, 1))
+    )
+    console.print()
+
+
+# ── CLI ───────────────────────────────────────────────────────────────────────
 def get_api_key() -> str:
     key = os.getenv("OPENAI_API_KEY")
     if not key:
         console.print(
-            "[bold red]Error:[/] OPENAI_API_KEY is not set.\n"
-            "Add it to your .env file or set it as an environment variable.",
-            highlight=False,
+            Panel(
+                f"[{C_ERROR}]OPENAI_API_KEY is not set.[/]\n\n"
+                f"[{C_DIM}]Add it to your [bold].env[/bold] file or set it as an environment variable.[/]",
+                title=f"[bold {C_ERROR}]  ✖  Configuration Error  [/]",
+                border_style=C_ERROR,
+                padding=(0, 2),
+            )
         )
         sys.exit(1)
     return key
@@ -49,15 +255,15 @@ def cli(ctx):
 
 
 @cli.command()
-@click.option("--session", "-s", default=None, help="Session ID (default: today's date)")
-@click.option("--model", "-m", default="gpt-4o-mini", show_default=True, help="OpenAI model to use")
-@click.option("--no-auto-memory", is_flag=True, default=False, help="Disable automatic memory extraction")
-@click.option("--memory-dir", default=".memory", show_default=True, help="Directory to store memories")
+@click.option("--session",        "-s", default=None,          help="Session ID (default: today's date)")
+@click.option("--model",          "-m", default="gpt-4o-mini", help="OpenAI model to use", show_default=True)
+@click.option("--no-auto-memory",       is_flag=True, default=False, help="Disable automatic memory extraction")
+@click.option("--memory-dir",           default=".memory",     help="Directory to store memories", show_default=True)
 def chat(session, model, no_auto_memory, memory_dir):
     """Start an interactive chat session with memory."""
     from assistant import AIMemoryAssistant
 
-    api_key = get_api_key()
+    api_key    = get_api_key()
     session_id = session or make_session_id()
 
     assistant = AIMemoryAssistant(
@@ -68,141 +274,124 @@ def chat(session, model, no_auto_memory, memory_dir):
         auto_memorize=not no_auto_memory,
     )
 
-    console.print(
-        Panel.fit(
-            f"[bold cyan]AI Memory Assistant[/]\n"
-            f"[dim]Session:[/] [green]{session_id}[/]  "
-            f"[dim]Model:[/] [green]{model}[/]  "
-            f"[dim]Memories:[/] [green]{assistant.memory_count()}[/]\n\n"
-            "[dim]Commands:[/] [yellow]/quit[/] [yellow]/clear-history[/] "
-            "[yellow]/clear-memory[/] [yellow]/memories[/] [yellow]/recall <query>[/] "
-            "[yellow]/remember <fact>[/] [yellow]/help[/]",
-            title="[bold]Welcome[/]",
-            border_style="cyan",
-        )
-    )
+    _print_banner(session_id, model, assistant.memory_count())
 
     while True:
         try:
-            user_input = Prompt.ask("\n[bold green]You[/]").strip()
+            user_input = Prompt.ask(
+                f"[bold {C_USER}]  You[/]"
+            ).strip()
         except (KeyboardInterrupt, EOFError):
-            console.print("\n[dim]Goodbye![/]")
+            console.print()
+            console.print(
+                Panel(
+                    f"[{C_DIM}]Goodbye! Your memories have been saved. See you next time.[/]",
+                    border_style=C_DIM, padding=(0, 2)
+                )
+            )
             break
 
         if not user_input:
             continue
 
-        if user_input.lower() in ("/quit", "/exit", "/q"):
-            console.print("[dim]Goodbye! Your memories have been saved.[/]")
+        # ── Commands ──────────────────────────────────────────────────────────
+        cmd = user_input.lower()
+
+        if cmd in ("/quit", "/exit", "/q"):
+            console.print()
+            console.print(
+                Panel(
+                    f"[{C_SUCCESS}]Goodbye! All memories saved. See you next time. ✨[/]",
+                    border_style=C_SUCCESS, padding=(0, 2)
+                )
+            )
             break
 
-        if user_input.lower() == "/help":
+        if cmd == "/help":
             _print_help()
             continue
 
-        if user_input.lower() == "/clear-history":
+        if cmd == "/clear-history":
             assistant.clear_history()
-            console.print("[yellow]Conversation history cleared.[/]")
+            console.print(
+                f"\n  [{C_WARN}]✔  Conversation history cleared.[/]\n"
+            )
             continue
 
-        if user_input.lower() == "/clear-memory":
-            confirm = Prompt.ask("[red]Clear ALL memories? This cannot be undone[/] [y/N]")
-            if confirm.lower() == "y":
+        if cmd == "/clear-memory":
+            confirm = Prompt.ask(
+                f"  [{C_ERROR}]⚠  Clear ALL memories? This cannot be undone[/] [y/N]"
+            )
+            if confirm.strip().lower() == "y":
                 assistant.clear_memories()
-                console.print("[red]All memories cleared.[/]")
+                console.print(f"\n  [{C_ERROR}]✔  All memories deleted.[/]\n")
+            else:
+                console.print(f"\n  [{C_DIM}]Cancelled.[/]\n")
             continue
 
-        if user_input.lower() == "/memories":
+        if cmd == "/memories":
             _show_memories(assistant)
             continue
 
-        if user_input.lower().startswith("/recall "):
+        if cmd.startswith("/recall "):
             query = user_input[len("/recall "):].strip()
-            _recall(assistant, query)
+            if query:
+                _recall(assistant, query)
             continue
 
-        if user_input.lower().startswith("/remember "):
+        if cmd.startswith("/remember "):
             fact = user_input[len("/remember "):].strip()
             if fact:
                 assistant.remember(fact)
-                console.print(f"[dim]Stored:[/] [italic]{fact}[/]")
+                console.print(
+                    f"\n  [{C_MEMTAG}]🧠  Stored:[/]  [italic]{fact}[/]\n"
+                )
             continue
 
-        with console.status("[dim]Thinking…[/]", spinner="dots"):
+        # ── AI response ───────────────────────────────────────────────────────
+        console.print()
+        with console.status(
+            f"  [{C_DIM}]Thinking…[/]",
+            spinner="dots",
+            spinner_style=C_BOT,
+        ):
             try:
                 reply, stored = assistant.chat(user_input)
             except Exception as e:
-                console.print(f"[bold red]Error:[/] {e}")
+                console.print(
+                    Panel(
+                        f"[{C_ERROR}]{e}[/]",
+                        title=f"[bold {C_ERROR}]  ✖  Error  [/]",
+                        border_style=C_ERROR, padding=(0, 2)
+                    )
+                )
                 continue
 
-        console.print()
-        console.print(Panel(
-            Markdown(reply),
-            title="[bold blue]Assistant[/]",
-            border_style="blue",
-            padding=(0, 1),
-        ))
+        console.print(
+            Panel(
+                Markdown(reply),
+                title=f"[bold {C_BOT}]  🤖  Assistant  [/]",
+                border_style=C_BOT,
+                padding=(0, 2),
+            )
+        )
 
         if stored:
+            facts_word = "fact" if len(stored) == 1 else "facts"
             console.print(
-                f"[dim]✦ Memorized {len(stored)} fact{'s' if len(stored) != 1 else ''}[/]"
+                f"  [{C_MEMTAG}]🧠  {len(stored)} {facts_word} auto-memorized[/]\n"
             )
+        else:
+            console.print()
 
 
-def _print_help():
-    table = Table(show_header=False, box=None, padding=(0, 2))
-    table.add_column(style="yellow")
-    table.add_column(style="dim")
-    commands = [
-        ("/quit", "Exit the assistant"),
-        ("/memories", "Show recent memories"),
-        ("/recall <query>", "Search memories for a query"),
-        ("/remember <fact>", "Manually store a fact"),
-        ("/clear-history", "Clear this session's conversation history"),
-        ("/clear-memory", "Delete all stored memories"),
-        ("/help", "Show this help message"),
-    ]
-    for cmd, desc in commands:
-        table.add_row(cmd, desc)
-    console.print(Panel(table, title="Commands", border_style="dim"))
-
-
-def _show_memories(assistant):
-    memories = assistant.recent_memories(n=15)
-    if not memories:
-        console.print("[dim]No memories stored yet.[/]")
-        return
-    table = Table(title=f"Recent Memories ({assistant.memory_count()} total)", show_lines=True)
-    table.add_column("#", style="dim", width=3)
-    table.add_column("Memory", ratio=3)
-    table.add_column("Date", style="dim", width=12)
-    for i, m in enumerate(memories, 1):
-        ts = m.get("metadata", {}).get("timestamp", "")[:10]
-        table.add_row(str(i), m["text"], ts)
-    console.print(table)
-
-
-def _recall(assistant, query: str):
-    results = assistant.recall(query, n=5)
-    if not results:
-        console.print("[dim]No relevant memories found.[/]")
-        return
-    table = Table(title=f'Memories matching "{query}"', show_lines=True)
-    table.add_column("#", style="dim", width=3)
-    table.add_column("Memory", ratio=3)
-    table.add_column("Date", style="dim", width=12)
-    for i, m in enumerate(results, 1):
-        ts = m.get("metadata", {}).get("timestamp", "")[:10]
-        table.add_row(str(i), m["text"], ts)
-    console.print(table)
-
-
+# ── Standalone CLI commands ───────────────────────────────────────────────────
 @cli.command()
 @click.option("--memory-dir", default=".memory", show_default=True)
 def memories(memory_dir):
     """List all stored memories."""
     from assistant import AIMemoryAssistant
-    api_key = get_api_key()
+    api_key   = get_api_key()
     assistant = AIMemoryAssistant(api_key=api_key, session_id="cli", memory_dir=memory_dir)
     _show_memories(assistant)
 
@@ -214,7 +403,7 @@ def memories(memory_dir):
 def recall(query, memory_dir, n):
     """Search stored memories for QUERY."""
     from assistant import AIMemoryAssistant
-    api_key = get_api_key()
+    api_key   = get_api_key()
     assistant = AIMemoryAssistant(api_key=api_key, session_id="cli", memory_dir=memory_dir)
     _recall(assistant, query)
 
@@ -225,10 +414,10 @@ def recall(query, memory_dir, n):
 def remember(fact, memory_dir):
     """Manually store a FACT in memory."""
     from assistant import AIMemoryAssistant
-    api_key = get_api_key()
+    api_key   = get_api_key()
     assistant = AIMemoryAssistant(api_key=api_key, session_id="cli", memory_dir=memory_dir)
     assistant.remember(fact)
-    console.print(f"[green]Stored:[/] {fact}")
+    console.print(f"\n  [{C_MEMTAG}]🧠  Stored:[/]  [italic]{fact}[/]\n")
 
 
 if __name__ == "__main__":
