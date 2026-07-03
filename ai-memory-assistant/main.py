@@ -9,6 +9,7 @@ from datetime import datetime
 
 import click
 from dotenv import load_dotenv
+from assistant import AIServiceUnavailableError
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -205,10 +206,20 @@ def _print_summarize(assistant):
     ):
         try:
             profile = assistant.summarize()
+        except AIServiceUnavailableError:
+            console.print(
+                Panel(
+                    f"[{C_WARN}]AI service temporarily unavailable.[/]\n"
+                    f"[{C_DIM}]Your memories are safe. Please try /summarize again in a moment.[/]",
+                    title=f"[bold {C_WARN}]  ⚠  Service Unavailable  [/]",
+                    border_style=C_WARN, padding=(0, 2),
+                )
+            )
+            return
         except Exception as e:
             console.print(
                 Panel(
-                    f"[{C_ERROR}]{e}[/]",
+                    f"[{C_ERROR}]An unexpected error occurred.[/]\n[{C_DIM}]{e}[/]",
                     title=f"[bold {C_ERROR}]  ✖  Error  [/]",
                     border_style=C_ERROR, padding=(0, 2),
                 )
@@ -475,19 +486,21 @@ def chat(session, model, no_auto_memory, memory_dir):
                 spinner_style=C_BOT,
             ):
                 try:
-                    answer, memories_used = assistant.recall_answer(user_input)
+                    answer, memories_used, ai_used = assistant.recall_answer(user_input)
                 except Exception as e:
                     console.print(
-                        Panel(f"[{C_ERROR}]{e}[/]",
-                              title=f"[bold {C_ERROR}]  ✖  Error  [/]",
-                              border_style=C_ERROR, padding=(0, 2))
+                        Panel(
+                            f"[{C_ERROR}]An unexpected error occurred.[/]\n[{C_DIM}]{e}[/]",
+                            title=f"[bold {C_ERROR}]  ✖  Error  [/]",
+                            border_style=C_ERROR, padding=(0, 2),
+                        )
                     )
                     continue
 
             if not answer:
                 console.print(
                     Panel(
-                        f"[{C_DIM}]I don't have any memories related to that yet.\n"
+                        f"[{C_DIM}]No matching memories found for that query.\n"
                         f"Try [bold {C_WARN}]/remember <fact>[/bold {C_WARN}] to store something first.[/]",
                         title=f"[bold {C_BOT}]  🔎  Searching Memory  [/]",
                         border_style=C_DIM,
@@ -497,14 +510,26 @@ def chat(session, model, no_auto_memory, memory_dir):
                 console.print()
                 continue
 
-            console.print(
-                f"  [{C_BOT}]🔎  Searching Memory  ·  {len(memories_used)} result{'s' if len(memories_used) != 1 else ''} found[/]"
-            )
+            n = len(memories_used)
+            result_word = "result" if n == 1 else "results"
+            if ai_used:
+                source_tag = f"  [{C_BOT}]🔎  Searching Memory  ·  {n} {result_word} found[/]"
+                reply_title = f"[bold {C_BOT}]  💬  AI Response  [/]"
+                border = C_BOT
+            else:
+                source_tag = (
+                    f"  [{C_WARN}]⚠  AI service temporarily unavailable. "
+                    f"Using local memory search  ·  {n} {result_word} found[/]"
+                )
+                reply_title = f"[bold {C_WARN}]  📂  Local Memory Results  [/]"
+                border = C_WARN
+
+            console.print(source_tag)
             console.print(
                 Panel(
                     Markdown(answer),
-                    title=f"[bold {C_BOT}]  💬  AI Response  [/]",
-                    border_style=C_BOT,
+                    title=reply_title,
+                    border_style=border,
                     padding=(0, 2),
                 )
             )
@@ -534,12 +559,22 @@ def chat(session, model, no_auto_memory, memory_dir):
         ):
             try:
                 reply, stored = assistant.chat(user_input)
+            except AIServiceUnavailableError:
+                console.print(
+                    Panel(
+                        f"[{C_WARN}]AI service temporarily unavailable.[/]\n"
+                        f"[{C_DIM}]Please check your connection or try again in a moment.[/]",
+                        title=f"[bold {C_WARN}]  ⚠  Service Unavailable  [/]",
+                        border_style=C_WARN, padding=(0, 2),
+                    )
+                )
+                continue
             except Exception as e:
                 console.print(
                     Panel(
-                        f"[{C_ERROR}]{e}[/]",
+                        f"[{C_ERROR}]An unexpected error occurred.[/]\n[{C_DIM}]{e}[/]",
                         title=f"[bold {C_ERROR}]  ✖  Error  [/]",
-                        border_style=C_ERROR, padding=(0, 2)
+                        border_style=C_ERROR, padding=(0, 2),
                     )
                 )
                 continue
