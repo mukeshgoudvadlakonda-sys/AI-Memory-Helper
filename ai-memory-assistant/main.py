@@ -94,7 +94,7 @@ def _print_banner(session_id: str, model: str, memory_count: int):
     console.print(status_panel)
 
     # Commands hint
-    cmds = ["/help", "/summarize", "/memories", "/recall", "/remember", "/clear-history", "/clear-memory", "/quit"]
+    cmds = ["/help", "/stats", "/summarize", "/memories", "/recall", "/remember", "/clear-history", "/clear-memory", "/quit"]
     cmd_text = Text()
     cmd_text.append("  Commands: ", style=C_DIM)
     for i, c in enumerate(cmds):
@@ -121,6 +121,7 @@ def _print_help():
 
     commands = [
         ("/help",             "Show this help screen"),
+        ("/stats",            "Show memory stats and AI service status"),
         ("/summarize",        "Generate an AI-powered profile from your memories"),
         ("/memories",         "List your most recent memories"),
         ("/recall <query>",   "Search memories by keyword"),
@@ -182,6 +183,55 @@ def _show_memories(assistant, title_override: str = None):
               title=f"[bold {C_PRIMARY}]{heading}[/]",
               border_style=C_BORDER,
               padding=(0, 1))
+    )
+    console.print()
+
+
+def _print_stats(assistant):
+    with console.status(
+        f"  [{C_DIM}]Checking AI status…[/]",
+        spinner="dots",
+        spinner_style=C_BOT,
+    ):
+        ai_online = assistant.check_ai_status()
+
+    stats = assistant.get_stats()
+
+    # AI status display
+    if ai_online:
+        status_icon, status_label, status_color = "⚡", "Online", C_SUCCESS
+    else:
+        status_icon, status_label, status_color = "⚠", "Fallback (offline)", C_WARN
+
+    # Last memory display
+    if stats["last_text"]:
+        snippet  = stats["last_text"][:55] + "…" if len(stats["last_text"]) > 55 else stats["last_text"]
+        last_date = stats["last_ts"][:10] if stats["last_ts"] else "—"
+        last_line = f'[white]{snippet}[/]  [{C_DIM}]({last_date})[/]'
+    else:
+        last_line = f"[{C_DIM}]No memories yet[/]"
+
+    rows = [
+        ("📊", "Total Memories",  f"[bold white]{stats['total']}[/]"),
+        ("📅", "Added Today",     f"[bold {C_SUCCESS}]{stats['today']}[/]"),
+        ("🕒", "Last Memory",     last_line),
+        ("🆔", "Session",         f"[italic {C_DIM}]{stats['session_id']}[/]"),
+        (status_icon, "AI Status", f"[bold {status_color}]{status_label}[/]"),
+    ]
+
+    lines = "\n".join(
+        f" {icon}  [{C_DIM}]{label:<16}[/] {value}"
+        for icon, label, value in rows
+    )
+
+    console.print()
+    console.print(
+        Panel(
+            lines,
+            title=f"[bold {C_PRIMARY}]  📊  Session Stats  [/]",
+            border_style=C_BORDER,
+            padding=(1, 2),
+        )
     )
     console.print()
 
@@ -423,6 +473,10 @@ def chat(session, model, no_auto_memory, memory_dir):
 
         if cmd == "/memories":
             _show_memories(assistant)
+            continue
+
+        if cmd == "/stats":
+            _print_stats(assistant)
             continue
 
         if cmd == "/summarize":

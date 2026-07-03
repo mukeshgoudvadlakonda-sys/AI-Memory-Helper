@@ -118,6 +118,52 @@ class AIMemoryAssistant:
             stored.append(fact)
         return stored
 
+    # ── Stats & status ─────────────────────────────────────────────────────────
+
+    def check_ai_status(self) -> bool:
+        """Return True if OpenAI is reachable right now, False otherwise."""
+        try:
+            self.client.models.list()
+            return True
+        except Exception:
+            return False
+
+    def get_stats(self) -> dict:
+        """
+        Return a snapshot of memory statistics for the current session.
+
+        Keys:
+            total       — total stored memories
+            today       — memories added on the current UTC day
+            last_text   — text of the most recently saved memory (or "")
+            last_ts     — ISO timestamp of that memory (or "")
+            session_id  — active session identifier
+        """
+        today = datetime.utcnow().strftime("%Y-%m-%d")
+        all_mems = self.memory._memories
+
+        today_count = sum(
+            1 for m in all_mems
+            if m.get("metadata", {}).get("timestamp", "").startswith(today)
+        )
+
+        last_text = last_ts = ""
+        if all_mems:
+            newest = max(
+                all_mems,
+                key=lambda m: m.get("metadata", {}).get("timestamp", ""),
+            )
+            last_text = newest.get("text", "")
+            last_ts   = newest.get("metadata", {}).get("timestamp", "")
+
+        return {
+            "total":      len(all_mems),
+            "today":      today_count,
+            "last_text":  last_text,
+            "last_ts":    last_ts,
+            "session_id": self.history.session_id,
+        }
+
     # ── Public API ─────────────────────────────────────────────────────────────
 
     def chat(self, user_message: str) -> tuple[str, list[str]]:
